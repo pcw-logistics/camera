@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>출고사진 QR 일괄 인식</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Malgun Gothic", -apple-system, "Apple SD Gothic Neo", sans-serif; background: #f2f4f7; color: #1b1f24; }
+  header { background: #12355b; color: #fff; padding: 16px 24px; font-size: 20px; font-weight: 700; }
+  header small { display: block; font-size: 13px; font-weight: 400; opacity: .75; margin-top: 3px; }
+  main { max-width: 980px; margin: 0 auto; padding: 20px 24px 40px; }
+  .card { background: #fff; border: 1px solid #e1e6eb; border-radius: 12px; padding: 18px 20px; margin-bottom: 16px; }
+  .card h2 { font-size: 16px; margin: 0 0 14px; }
+  .fields { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; }
+  label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: #444c55; }
+  input { font-size: 16px; padding: 9px 12px; border: 1px solid #c9d1da; border-radius: 8px; font-family: inherit; }
+  input:focus { outline: none; border-color: #12355b; }
+  #pin { width: 130px; }
+  button {
+    font-family: inherit; font-size: 15px; font-weight: 700; padding: 10px 18px; border-radius: 8px;
+    border: 1px solid #12355b; background: #12355b; color: #fff; cursor: pointer;
+  }
+  button.sec { background: #fff; color: #12355b; }
+  button.warn { background: #fff; color: #c62828; border-color: #c62828; }
+  button:disabled { background: #b8bfc7; border-color: #b8bfc7; color: #fff; cursor: default; }
+  .quick { display: flex; gap: 6px; }
+  .quick button { padding: 9px 12px; font-size: 13px; }
+  .summary { font-size: 15px; margin: 14px 0 0; min-height: 22px; }
+  .summary b { color: #12355b; }
+  .err { color: #c62828; }
+  .bar { height: 14px; background: #e5e9ee; border-radius: 7px; overflow: hidden; margin: 14px 0 10px; }
+  .bar > div { height: 100%; width: 0; background: #ff8f00; transition: width .2s; }
+  .stats { display: flex; gap: 22px; font-size: 15px; flex-wrap: wrap; }
+  .stats span b { font-size: 20px; }
+  .ok { color: #2e7d32; } .none { color: #7a5b00; } .fail { color: #c62828; }
+  .actions { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; align-items: center; }
+  a.sheet { font-size: 15px; font-weight: 700; color: #1a7f37; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #eef1f4; }
+  th { background: #f7f9fb; font-size: 13px; color: #5c6670; position: sticky; top: 0; }
+  td.qr { font-family: Consolas, monospace; }
+  .tablewrap { max-height: 480px; overflow: auto; }
+  .demo { background: #fff3cd; color: #7a5b00; font-size: 13px; padding: 8px 24px; }
+</style>
+</head>
+<body>
+<header>
+  출고사진 QR 일괄 인식
+  <small>구글 드라이브에 저장된 출고사진에서 QR을 읽어 오더번호와 함께 QR대장 시트에 기록합니다</small>
+</header>
+<div id="demoBar" class="demo" hidden>미리보기 모드 — 서버 주소(SERVER_URL)가 설정되지 않았습니다.</div>
+
+<main>
+  <div class="card">
+    <h2>① 대상 사진 불러오기</h2>
+    <div class="fields">
+      <label>관리자 비밀번호 <input id="pin" type="password" autocomplete="off"></label>
+      <label>시작일 <input id="from" type="date"></label>
+      <label>종료일 <input id="to" type="date"></label>
+      <div class="quick">
+        <button type="button" class="sec" data-days="0">오늘</button>
+        <button type="button" class="sec" data-days="6">최근 7일</button>
+        <button type="button" class="sec" data-days="29">최근 30일</button>
+      </div>
+      <button id="loadBtn" type="button">사진 불러오기</button>
+    </div>
+    <div class="summary" id="summary"></div>
+  </div>
+
+  <div class="card">
+    <h2>② QR 인식 및 시트 기록</h2>
+    <div class="actions">
+      <button id="runBtn" type="button" disabled>QR 인식 시작</button>
+      <button id="stopBtn" type="button" class="warn" hidden>중지</button>
+      <a id="sheetLink" class="sheet" target="_blank" rel="noopener" hidden>QR대장 시트 열기 ↗</a>
+    </div>
+    <div class="bar"><div id="barFill"></div></div>
+    <div class="stats">
+      <span>진행 <b id="sDone">0</b> / <b id="sTotal">0</b></span>
+      <span class="ok">QR 인식 <b id="sOk">0</b></span>
+      <span class="none">QR 없음 <b id="sNone">0</b></span>
+      <span class="fail">오류 <b id="sFail">0</b></span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>처리 결과</h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>촬영일</th><th>파일명</th><th>QR값</th><th>상태</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/zxing-wasm@2.2.4/dist/iife/reader/index.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  // ▼▼▼ Apps Script 웹 앱 URL (카메라 앱 index.html 에 넣은 것과 같은 주소) ▼▼▼
+  var SERVER_URL = 'https://script.google.com/macros/s/AKfycbwgzN5_EP13Yb3wITg7lPddAg6lO1VVXC462yY4PT-EjNxxuGAzgClO972Oq6rCmKW4/exec';
+
+  // QR 인식 엔진 파일 위치 고정 (라이브러리 버전과 맞춤)
+  ZXingWASM.prepareZXingModule({
+    overrides: {
+      locateFile: function (path, prefix) {
+        return path.slice(-5) === '.wasm'
+          ? 'https://cdn.jsdelivr.net/npm/zxing-wasm@2.2.4/dist/reader/' + path
+          : prefix + path;
+      }
+    }
+  });
+
+  var CONCURRENCY = 3;   // 동시에 처리할 사진 수
+  var SAVE_EVERY = 10;   // 몇 장마다 시트에 기록할지
+
+  var $ = function (id) { return document.getElementById(id); };
+  var MODE = SERVER_URL.indexOf('https://') === 0 ? 'http' : 'demo';
+  if (MODE === 'demo') $('demoBar').hidden = false;
+
+  // ----- 서버 호출 -----
+  function call(action, extra) {
+    var body = Object.assign({ action: action, pin: $('pin').value }, extra || {});
+    if (MODE === 'demo') return demoCall(body);
+    return fetch(SERVER_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(body)
+    }).then(function (r) {
+      if (!r.ok) throw new Error('서버 응답 오류 (' + r.status + ')');
+      return r.json();
+    }).then(function (j) {
+      if (!j.ok) throw new Error(j.error || '서버 오류');
+      return j.data;
+    });
+  }
+
+  // ----- 날짜 -----
+  function ymd(d) {
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  function setRange(days) {
+    var t = new Date(), f = new Date();
+    f.setDate(t.getDate() - days);
+    $('from').value = ymd(f); $('to').value = ymd(t);
+  }
+  setRange(0);
+  document.querySelectorAll('.quick button').forEach(function (b) {
+    b.addEventListener('click', function () { setRange(Number(b.dataset.days)); });
+  });
+  try { $('pin').value = sessionStorage.getItem('qr_pin') || ''; } catch (e) {}
+
+  // ----- ① 불러오기 -----
+  var items = [];
+  $('loadBtn').addEventListener('click', function () {
+    var from = $('from').value, to = $('to').value;
+    if (!from || !to || from > to) { setSummary('기간을 확인해주세요.', true); return; }
+    if (!$('pin').value) { setSummary('관리자 비밀번호를 입력해주세요.', true); return; }
+    $('loadBtn').disabled = true; $('runBtn').disabled = true;
+    setSummary('불러오는 중…');
+    call('listPending', { from: from, to: to }).then(function (d) {
+      try { sessionStorage.setItem('qr_pin', $('pin').value); } catch (e) {}
+      items = d.items;
+      showSheet(d.sheetUrl);
+      var more = d.pending > d.items.length ? ' (한 번에 ' + d.items.length + '장씩 처리합니다)' : '';
+      setSummary('기간 내 사진 <b>' + d.total + '</b>장 · 아직 처리 안 된 사진 <b>' + d.pending + '</b>장' + more);
+      $('runBtn').disabled = !items.length;
+      resetStats(items.length);
+    }).catch(function (e) {
+      setSummary(e.message, true);
+    }).then(function () { $('loadBtn').disabled = false; });
+  });
+
+  function setSummary(html, err) { $('summary').innerHTML = html; $('summary').className = 'summary' + (err ? ' err' : ''); }
+  function showSheet(url) { if (url) { $('sheetLink').href = url; $('sheetLink').hidden = false; } }
+
+  // ----- ② 인식 -----
+  var st, stopped = false, buffer = [];
+
+  function resetStats(total) {
+    st = { done: 0, total: total, ok: 0, none: 0, fail: 0 };
+    $('rows').innerHTML = '';
+    renderStats();
+  }
+  function renderStats() {
+    $('sDone').textContent = st.done; $('sTotal').textContent = st.total;
+    $('sOk').textContent = st.ok; $('sNone').textContent = st.none; $('sFail').textContent = st.fail;
+    $('barFill').style.width = (st.total ? st.done / st.total * 100 : 0) + '%';
+  }
+  function addRow(it, qr, cls, msg) {
+    var tr = document.createElement('tr');
+    [it.day, it.name, qr || '', msg].forEach(function (v, i) {
+      var td = document.createElement('td'); td.textContent = v;
+      if (i === 2) td.className = 'qr';
+      if (i === 3) td.className = cls;
+      tr.appendChild(td);
+    });
+    $('rows').insertBefore(tr, $('rows').firstChild);
+  }
+
+  function b64ToBlob(b64) {
+    var bin = atob(b64), arr = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return new Blob([arr], { type: 'image/jpeg' });
+  }
+
+  function decode(blob) {
+    return ZXingWASM.readBarcodes(blob, {
+      formats: ['QRCode'], tryHarder: true, tryRotate: true, tryInvert: true, maxNumberOfSymbols: 1
+    }).then(function (res) {
+      var hit = res.filter(function (r) { return r.isValid && r.text; })[0];
+      return hit ? hit.text : '';
+    });
+  }
+
+  function processOne(it) {
+    return call('getPhoto', { id: it.id })
+      .then(function (d) { return decode(b64ToBlob(d.data)); })
+      .then(function (qr) {
+        if (qr) { st.ok++; addRow(it, qr, 'ok', 'QR 인식'); }
+        else { st.none++; addRow(it, '', 'none', 'QR 없음'); }
+        buffer.push({ id: it.id, name: it.name, day: it.day, qr: qr });
+      })
+      .catch(function (e) {
+        // 오류 사진은 시트에 기록하지 않음 → 다음에 다시 불러오면 재처리
+        st.fail++; addRow(it, '', 'fail', '오류: ' + e.message);
+      })
+      .then(function () {
+        st.done++; renderStats();
+        if (buffer.length >= SAVE_EVERY) return flush();
+      });
+  }
+
+  var saving = Promise.resolve();
+  function flush() {
+    if (!buffer.length) return saving;
+    var batch = buffer; buffer = [];
+    saving = saving.then(function () {
+      return call('saveResults', { results: batch }).catch(function (e) {
+        st.fail += batch.length; renderStats();
+        setSummary('시트 기록 실패: ' + e.message + ' — 해당 사진은 다음에 다시 처리됩니다.', true);
+      });
+    });
+    return saving;
+  }
+
+  $('runBtn').addEventListener('click', function () {
+    if (!items.length) return;
+    stopped = false;
+    $('runBtn').disabled = true; $('loadBtn').disabled = true;
+    $('stopBtn').hidden = false;
+    resetStats(items.length);
+    var queue = items.slice();
+
+    function worker() {
+      if (stopped || !queue.length) return Promise.resolve();
+      return processOne(queue.shift()).then(worker);
+    }
+    var workers = [];
+    for (var i = 0; i < CONCURRENCY; i++) workers.push(worker());
+
+    Promise.all(workers).then(flush).then(function () {
+      $('stopBtn').hidden = true; $('loadBtn').disabled = false;
+      items = [];
+      setSummary((stopped ? '중지됨 — ' : '완료 — ') +
+        'QR 인식 <b>' + st.ok + '</b>장, QR 없음 <b>' + st.none + '</b>장' +
+        (st.fail ? ', 오류 <b>' + st.fail + '</b>장 (다시 불러오면 재처리)' : '') +
+        '. [사진 불러오기]로 남은 사진을 확인하세요.');
+    });
+  });
+
+  $('stopBtn').addEventListener('click', function () { stopped = true; $('stopBtn').hidden = true; });
+
+  window.addEventListener('beforeunload', function (e) {
+    if (!$('stopBtn').hidden) { e.preventDefault(); e.returnValue = ''; }
+  });
+
+  // ----- 미리보기용 가짜 서버 -----
+  function demoCall(body) {
+    return new Promise(function (resolve) {
+      setTimeout(function () {
+        if (body.action === 'listPending') {
+          resolve({ total: 3, pending: 3, sheetUrl: '', items: [
+            { id: 'a', name: 'SO240001_01.jpg', day: body.to },
+            { id: 'b', name: 'SO240001_02.jpg', day: body.to },
+            { id: 'c', name: 'SO240002_01.jpg', day: body.to }] });
+        } else if (body.action === 'getPhoto') {
+          resolve({ id: body.id, data: '' });
+        } else resolve({ saved: (body.results || []).length });
+      }, 400);
+    });
+  }
+})();
+</script>
+</body>
+</html>
